@@ -1,47 +1,60 @@
-# Аккаунты Voltaris на Render
+# Развёртывание Voltaris v4 на Render
 
-## Переход на подписанные ответы v4
+## 1. Обнови файлы на GitHub
 
-Собери сервер и один раз создай отдельную пару ключей для подписания ответов аккаунтов:
+Открой в Render настройки сервиса `kaltaris` и сверь репозиторий, ветку и Root Directory. Если Root Directory пустой, положи четыре файла из `deploy/render` в корень ветки. Если указан подкаталог, положи все четыре файла туда.
+
+- `Dockerfile`
+- `.dockerignore`
+- `voltaris-auth-service.jar`
+- `postgresql.jar`
+
+Для сервиса выбери Docker и путь `./Dockerfile` относительно Root Directory. Укажи проверку `/healthz`. Dockerfile слушает порт `10000` по умолчанию. Проверь, что в коммите лежит свежий JAR из этой папки. [Настройки Docker на Render](https://render.com/docs/docker)
+
+## 2. Добавь ключ v4
+
+В Render открой **Environment → Add variable** и создай `VOLTARIS_ACCOUNT_SIGNING_KEY`. Вставь содержимое локального файла `.signing/account-response.key` одной строкой. Этот файл хранится локально и передаётся только как секрет Render. Собранный EXE уже содержит соответствующий публичный ключ.
+
+Для существующего сервиса сохрани значения переменных ниже. При создании сервиса с нуля заполни их перед первым запуском.
+
+| Переменная | Значение |
+| --- | --- |
+| `VOLTARIS_AUTH_STATE_B64` | Содержимое локального `deploy-private/render/server-state.b64` |
+| `VOLTARIS_ADMIN_PUBLIC_KEY` | Строка из `deploy-private/operator/admin-public-key.txt` |
+| `VOLTARIS_DB_URL` | JDBC-адрес Neon в формате `jdbc:postgresql://HOST/DB` |
+| `VOLTARIS_DB_USER` | Пользователь PostgreSQL |
+| `VOLTARIS_DB_PASSWORD` | Пароль PostgreSQL |
+| `VOLTARIS_ACCOUNT_RELEASE` | Идентификатор релиза из состояния сервера для текущего `voltaris-memory-pe.jar` |
+| `VOLTARIS_RELEASE_URL` | Рабочая HTTPS-ссылка на тот же `voltaris-memory-pe.jar` |
+
+При новой установке идентификатор для `VOLTARIS_ACCOUNT_RELEASE` — SHA‑256 файла `META-INF/np.manifest` внутри `voltaris-memory-pe.jar`. Посчитать его можно из корня проекта:
 
 ```powershell
-.\gradlew.bat authRuntime accountDriver
-java -cp build/auth-runtime/voltaris-auth-service.jar lq.antileak.AuthorizationHostedMain account-keygen .signing/account-response.key .signing/account-response.pub
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path 'voltaris-memory-pe.jar').Path)
+try {
+    $manifest = $zip.GetEntry('META-INF/np.manifest').Open()
+    try { (Get-FileHash -InputStream $manifest -Algorithm SHA256).Hash.ToLowerInvariant() }
+    finally { $manifest.Dispose() }
+} finally { $zip.Dispose() }
 ```
 
-1. Подготовь Docker-контекст с `deploy/render/Dockerfile` и новыми `voltaris-auth-service.jar` и `postgresql.jar` из `build/auth-runtime`. На хосте сохрани действующие параметры PostgreSQL, `VOLTARIS_AUTH_STATE_B64`, `VOLTARIS_ADMIN_PUBLIC_KEY`, `VOLTARIS_ACCOUNT_RELEASE` и `VOLTARIS_RELEASE_URL`.
-2. Добавь содержимое `.signing/account-response.key` в секрет `VOLTARIS_ACCOUNT_SIGNING_KEY` на сервере. `.signing/account-response.pub` нужен локально для сборки EXE. При включении секрета старый API `/v3/account` начнёт отвечать `426`, поэтому подготовь новый EXE для пользователей перед переключением.
-3. Укажи HTTPS-адрес сервера в `launcher/backend-url.txt` и собери лаунчер через `build-voltaris-launcher.ps1`. Проверь `/healthz`, вход, загрузку и запуск игры на новом хосте. Для Koyeb подойдёт текущий Dockerfile. Выставь входящий HTTP-порт `10000` с путём `/`.
+Выбери **Save, rebuild, and deploy**. В **Events** дождись статуса **Live** у коммита со свежим JAR. Если запустился другой коммит, сверь привязанную ветку и используй **Manual Deploy → Deploy a specific commit**. [Переменные Render](https://render.com/docs/configure-environment-variables) · [Ручной деплой](https://render.com/docs/deploys#manual-deploys)
 
-Смена хоста сохраняет аккаунты и подписки, если использовать ту же базу PostgreSQL. После перезапуска запросы с временными игровыми сессиями требуют новой авторизации. При замене ключа подписи выпусти новый EXE с обновлённым публичным ключом.
+## 3. Проверь сервер и запусти клиент
 
-Обновление добавляет регистрацию в лаунчере, управление подпиской через /admin и привязку аккаунта к одной установке Windows. Игровой ник и логин аккаунта задаются отдельно. Аккаунт создаётся без подписки. Администратор выдаёт дни, отзывает доступ или сбрасывает привязку. После сброса устройство привязывается при следующем успешном входе.
+Открой `/healthz`: рабочий сервис отвечает `200` и `ok`. Для проверки v4 отправь запрос из PowerShell. Он создаёт только временный запрос на вход и не требует пароля или токена.
 
-## Установка на действующий kaltaris.onrender.com
+```powershell
+$base = 'https://kaltaris.onrender.com'
+$nonce = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$body = "deploycheck_$($nonce.Substring(0,8))`nlogin"
+$result = Invoke-WebRequest -Uri "$base/v4/account/challenge" -Method Post `
+  -ContentType 'text/plain; charset=utf-8' -Headers @{'X-Voltaris-Nonce' = $nonce} -Body $body
+$result.StatusCode
+$result.Headers['X-Voltaris-Signature']
+```
 
-1. Создай базу PostgreSQL. Например, Neon Free. В Neon → Connect выбери Pooled connection и возьми хост, имя базы, пользователя и пароль. Ссылка на документацию внизу.
-2. Замени в GitHub файлы Dockerfile, .dockerignore, voltaris-auth-service.jar и добавь postgresql.jar из этого архива. Все четыре файла должны находиться в корне. Инструкции из архива можно обновить вместе с ними.
-3. В Render → Environment укажи все четыре переменные в одном изменении. Сохрани существующие VOLTARIS_AUTH_STATE_B64 и VOLTARIS_ADMIN_PUBLIC_KEY.
+Ожидай `200` и заголовок `X-Voltaris-Signature`. `404` при рабочем `/healthz` означает, что на этом адресе маршрут v4 не подключён. Проверь версию JAR и наличие секрета. Старый `/v3/account/challenge` на включённой v4 вернёт `426`.
 
-| Переменная | Что указать |
-|---|---|
-| VOLTARIS_DB_URL | jdbc:postgresql://HOST/DB. Например jdbc:postgresql://ep-example-pooler.us-east-1.aws.neon.tech/neondb. Без логина, пароля и параметров запроса |
-| VOLTARIS_DB_USER | Имя роли из PostgreSQL |
-| VOLTARIS_DB_PASSWORD | Пароль роли из PostgreSQL |
-| VOLTARIS_ACCOUNT_RELEASE | 5920ab246e629b15e14a4659dad6ec9700c0ec353fd9f0aad4fd95e27ec13a89 |
-
-4. Выбери Save, rebuild, and deploy. Дождись Live. Backend создаст таблицу voltaris_accounts при запуске. Используй роль PostgreSQL с правом создать таблицу в выбранной базе.
-5. Распакуй новый клиентский ZIP. В настройках Voltaris введи логин и пароль из 12–96 символов, затем нажми «Создать аккаунт». В /admin в разделе «Пользователи и подписки» выдай этому логину дни. Введи пароль повторно и нажми «Запустить Minecraft».
-
-Старый подписанный JAR и его адрес скачивания остаются прежними. Новый лаунчер получает временную сессию по HTTPS и передаёт её игровому процессу через канал Windows в памяти. У пользователя нет файла voltaris.token. Когда в Render включён режим аккаунтов, прежние ручные токены отклоняются, поэтому игрокам потребуется обновлённый EXE и аккаунт. Переводить действующий сервис лучше после подготовки базы и нового архива клиента.
-
-## Проверки доступа
-
-Пароли хранятся в виде PBKDF2-HMAC-SHA256 с отдельной случайной солью. Сервер хранит SHA-256 от идентификатора установки Windows с пространством имён Voltaris. Это привязка по отпечатку установки, который можно подделать при контроле над ПК. Сброс устройства доступен из админки. Ручное восстановление пароля и автоматическая оплата в эту версию не входят.
-
-При запуске сервер проверяет сессию, срок подписки и привязку, а затем подписывает одноразовый ответ Ed25519 для существующего релиза. Клиент проверяет сертификат HTTPS, подпись, запрос и хеш данных релиза. Подмена адреса через hosts или DNS не выдаёт действительную подпись. Отзыв блокирует новые запросы на запуск. Уже работающая JVM автоматически не завершается. Временная сессия действует до четырёх часов и сбрасывается при перезапуске бэкенда. Аккаунты и подписки остаются в PostgreSQL.
-
-Проверены регистрация, запрет без подписки, несовпадение устройства, отказ по старому токену, подпись ответа, сброс устройства, отзыв и сохранение состояния после повторного открытия базы. Интеграционные тесты выполнены на локальной SQL-базе в режиме совместимости с PostgreSQL. Облачный PostgreSQL и аккаунтный запуск через Render требуют настройки выше.
-
-Документация Neon: https://neon.com/docs/connect/connect-from-any-app
-Документация Render: https://render.com/docs/configure-environment-variables
+Открой `VoltarisLauncher-v4.exe` и войди в существующий аккаунт. Для нового аккаунта нажми «Создать аккаунт», затем выдай дни подписки через `/admin`. Если меняешь хост, впиши его HTTPS-адрес в `launcher/backend-url.txt` и пересобери EXE. Для сохранения аккаунтов и подписок используй ту же базу PostgreSQL.

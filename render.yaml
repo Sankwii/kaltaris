@@ -20,3 +20,7 @@ services:
         sync: false
       - key: VOLTARIS_ACCOUNT_RELEASE
         sync: false
+      - key: VOLTARIS_RELEASE_URL
+        sync: false
+      - key: VOLTARIS_ACCOUNT_SIGNING_KEY
+        sync: false
