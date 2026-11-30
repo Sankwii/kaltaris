@@ -73,4 +73,12 @@ $result.Headers['X-Voltaris-Signature']
 - Сохрани настройки базы данных, `VOLTARIS_ACCOUNT_SIGNING_KEY` и `VOLTARIS_ADMIN_PUBLIC_KEY`. `VOLTARIS_AUTH_STATE_B64` и `VOLTARIS_STATE_FILE` в этом режиме не используются.
 - После деплоя проверь `/healthz`, вход и запуск через новый EXE. Маршрут `/v1/authorize` в этом режиме возвращает `404`.
 
-Лаунчер проверяет доступ и SHA‑256 файла. Fabric получает обычный JAR. Если JAR опубликован по публичной ссылке, любой обладатель ссылки может получить файл напрямую. Для ограничения выдачи файла используй приватное хранилище и выдавай ссылку после проверки подписки.
+Лаунчер проверяет доступ и SHA‑256 файла. Fabric получает обычный JAR.
+
+### Приватная раздача через Cloudflare R2
+
+1. Создай закрытый бакет R2 без публичного `r2.dev` и публичного домена. Загрузи подписанный JAR под ключом `releases/<VOLTARIS_ACCOUNT_RELEASE>/Voltaris.jar`. Для каждого релиза используй свой ключ объекта. [Cloudflare R2](https://developers.cloudflare.com/r2/get-started/s3/)
+2. Создай S3 API-токен R2 с доступом только на чтение объектов этого бакета. В Render задай `VOLTARIS_R2_ACCOUNT_ID`, `VOLTARIS_R2_BUCKET`, `VOLTARIS_R2_ACCESS_KEY_ID` и `VOLTARIS_R2_SECRET_ACCESS_KEY`. Ключи остаются в Render.
+3. В том же деплое включи `VOLTARIS_VERIFICATION_ONLY=true`, укажи нужный `VOLTARIS_ACCOUNT_RELEASE` и удали `VOLTARIS_RELEASE_URL`. При неполных настройках R2 или одновременном указании публичной ссылки сервер сообщит об ошибке конфигурации.
+
+После проверки подписки сервер выдаёт подписанный URL `GET` на 90 секунд. Файл загружается напрямую из R2. Ссылку можно использовать до истечения срока, а полученный обычный JAR можно скопировать. Чтобы закрыть публичный путь к этому же релизу, отключи общий доступ к его копиям на Google Drive. [Срок действия ссылок R2](https://developers.cloudflare.com/r2/api/s3/presigned-urls/)
